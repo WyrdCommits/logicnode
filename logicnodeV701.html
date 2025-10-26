@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Portable Node Logic Editor</title>
+  <style>
+    /* --- Layout & Reset --- */
+    html, body { height: 100%; margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji"; }
+    #app { display: grid; grid-template-columns: 280px 1fr 320px; grid-template-rows: 48px 1fr; height: 100%; }
+    #topbar { grid-column: 1 / 4; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #e5e7eb; background: #f8fafc; position: sticky; top: 0; z-index: 5; }
+    button, .btn { padding: 8px 10px; border: 1px solid #cbd5e1; background: white; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .btn.primary { background: #0ea5e9; color: white; border-color: #0284c7; }
+    .btn.warn { background: #ef4444; color: white; border-color: #dc2626; }
+
+    #palette { border-right: 1px solid #e5e7eb; padding: 12px; overflow: auto; background: #fbfdff; }
+    #palette h3 { margin: 8px 0; font-size: 14px; color: #334155; }
+    .group { margin-bottom: 12px; }
+    .tool { display: block; width: 100%; text-align: left; margin: 6px 0; }
+
+    #rightpanel { border-left: 1px solid #e5e7eb; padding: 12px; overflow: auto; background: #fbfdff; }
+    #rightpanel h3 { margin: 8px 0 4px; font-size: 14px; color: #334155; }
+    #propform label { display: block; font-size: 12px; margin: 8px 0 4px; color: #0f172a; }
+    #propform input[type="text"], #propform input[type="number"], #propform textarea, #propform select { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid #cbd5e1; background: white; }
+    #propform .inline { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    #canvasWrap { position: relative; overflow: auto; background: repeating-conic-gradient(#fafafa 0% 25%, #ffffff 0% 50%) 50% / 16px 16px; }
+    #canvas { position: relative; width: 3000px; height: 2000px; }
+
+    /* --- SVG connections --- */
+    svg#wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    path.wire { stroke: #475569; stroke-width: 2.5; fill: none; filter: drop-shadow(0 0 1px rgba(0,0,0,.15)); }
+    path.wire.active { stroke: #0ea5e9; }
+
+    /* --- Node card --- */
+    .node { position: absolute; min-width: 180px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 14px; box-shadow: 0 6px 16px rgba(2, 8, 23, .06); }
+    .node .hdr { cursor: move; padding: 8px 10px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #e5e7eb; border-top-left-radius: 14px; border-top-right-radius: 14px; background: linear-gradient(180deg, #f8fafc, #ffffff); }
+    .node .hdr input.title { flex: 1; border: none; outline: none; background: transparent; font-weight: 700; color: #0f172a; }
+    .node .hdr .del { border-radius: 8px; border: 1px solid #fecaca; padding: 2px 6px; color: #b91c1c; background: #fff1f2; font-size: 12px; cursor: pointer; }
+
+    .node .body { padding: 8px 10px; display: grid; gap: 6px; }
+    .row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; }
+    .ioCol { display: grid; gap: 6px; }
+
+    /* --- Ports --- */
+    .port { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+    .port .dot { width: 12px; height: 12px; border-radius: 999px; border: 2px solid #475569; background: #fff; box-shadow: 0 0 0 3px rgba(14,165,233,0); transition: box-shadow .12s; }
+    .port.out .dot { border-color: #0ea5e9; }
+    .port.in .dot { border-color: #334155; }
+    .port .name { font-size: 12px; color: #334155; }
+    .port .val { font-size: 11px; color: #0369a1; padding: 2px 6px; border-radius: 999px; background: #e0f2fe; }
+
+    .port:hover .dot { box-shadow: 0 0 0 3px rgba(14,165,233,.25); }
+    .port.connecting .dot { box-shadow: 0 0 0 5px rgba(14,165,233,.45); }
+
+    .badge { font-size: 11px; color: #065f46; background: #d1fae5; padding: 2px 6px; border-radius: 6px; display: inline-block; }
+    .warn { color: #b91c1c; }
+
+    .subtle { color: #64748b; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="topbar">
+      <button id="runBtn" class="btn primary">▶ Run</button>
+      <button id="resetBtn" class="btn">⟲ Reset Values</button>
+      <button id="exportBtn" class="btn">Export JSON</button>
+      <input id="importFile" type="file" accept="application/json" style="display:none" />
+      <button id="importBtn" class="btn">Import JSON</button>
+      <div id="status" class="subtle" style="margin-left:auto"></div>
+    </div>
+
+    <aside id="palette">
+      <h3>Inputs</h3>
+      <div class="group">
+        <button class="tool" data-type="BoolToggle">Bool Toggle (On/Off)</button>
+        <button class="tool" data-type="Constant">Constant (Number)</button>
+        <button class="tool" data-type="ConstString">Constant (String)</button>
+        <button class="tool" data-type="Threshold">Threshold</button>
+        <button class="tool" data-type="Switch">Numeric Switch (Sel,A,B)</button>
+      </div>
+      <h3>Logic Gates</h3>
+      <div class="group">
+        <button class="tool" data-type="AND">AND</button>
+        <button class="tool" data-type="OR">OR</button>
+        <button class="tool" data-type="NOT">NOT</button>
+        <button class="tool" data-type="NAND">NAND</button>
+        <button class="tool" data-type="NOR">NOR</button>
+        <button class="tool" data-type="XOR">XOR</button>
+        <button class="tool" data-type="XNOR">XNOR</button>
+      </div>
+      <h3>Math</h3>
+      <div class="group">
+        <button class="tool" data-type="ADD">Add</button>
+        <button class="tool" data-type="SUB">Subtract</button>
+        <button class="tool" data-type="MUL">Multiply</button>
+        <button class="tool" data-type="DIV">Divide</button>
+        <button class="tool" data-type="MathExpr">Math Expr</button>
+      </div>
+      
+      <h3>Custom</h3>
+      <div class="group">
+        <button class="tool" data-type="Script">Script (custom JS)</button>
+      </div>
+      <h3>Outputs</h3>
+      <div class="group">
+        <button class="tool" data-type="Output">Output</button>
+        <button class="tool" data-type="Probe">Probe (inline readout)</button>
+      </div>
+      <p class="subtle">Tip: drag nodes by their header, click an output dot then an input dot to wire. Alt‑click a wire or double‑click a port to disconnect. Delete with the × on the node.</p>
+    </aside>
+
+    <div id="canvasWrap">
+      <div id="canvas">
+        <svg id="wires"></svg>
+      </div>
+    </div>
+
+    <aside id="rightpanel">
+      <h3>Properties</h3>
+      <div id="noneSel" class="subtle">No node selected.</div>
+      <form id="propform" style="display:none"></form>
+      <hr/>
+      <h3>Run Log</h3>
+      <div id="runlog" class="subtle"></div>
+    </aside>
+  </div>
+
+  <script>
+  // ==========================
+  // Portable Node Logic Editor
+  // ==========================
+  // Goals satisfied:
+  // - Create/name/delete nodes
+  // - Connect nodes via line-based system
+  // - Multiple inputs and outputs
+  // - Run logic; display values received/sent per node
+  // - Full set of logic gates, on/off bool nodes, threshold, constants
+  // - Numeric switch, basic math ops, expression node
+  // - Single self-contained HTML file (no deps)
+
+  // ---------- Data Model ----------
+  const model = {
+    nodes: [],      // {id, type, name, x, y, params, inputs: [{name, id}], outputs: [{name, id}], values: {in:{}, out:{}}}
+    links: [],      // {id, from:{nodeId, port}, to:{nodeId, port}}
+    nextId: 1,
+  };
+
+  const canvas = document.getElementById('canvas');
+  const svg = document.getElementById('wires');
+  const runlog = document.getElementById('runlog');
+  const statusEl = document.getElementById('status');
+  // surface uncaught errors so you can see what's wrong if anything breaks
+  window.addEventListener('error', (e)=>{ try{ setStatus('Script error: '+ e.message, true); }catch(_){} });
+
+  // ---------- Utils ----------
+  const ICONS = ['', '👤','🧮','⚙️','📄','🔌','🔀','✅','📦','🌐','⏱️'];
+  const uid = () => String(model.nextId++);
+  const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html!=null) e.innerHTML = html; return e; };
+  const clamp = (v,a,b)=> Math.max(a, Math.min(b, v));
+
+  function portPoint(nodeEl, portSel){
+    const dot = nodeEl.querySelector(portSel);
+    const cbox = canvas.getBoundingClientRect();
+    const b = dot.getBoundingClientRect();
+    const x = b.left - cbox.left + b.width/2 + canvas.scrollLeft;
+    const y = b.top - cbox.top + b.height/2 + canvas.scrollTop;
+    return {x, y};
+  }
+
+  function bezierPath(a, b){
+    const dx = Math.abs(b.x - a.x);
+    const c = Math.max(60, dx*0.5);
+    return `M ${a.x} ${a.y} C ${a.x+c} ${a.y}, ${b.x-c} ${b.y}, ${b.x} ${b.y}`;
+  }
+
+  function bool(v){ return !!(Number(v)||0); }
+  function toNum(v){ const n = Number(v); return Number.isFinite(n) ? n : 0; }
+
+  // ---------- Node Definitions ----------
+  const NODE_TYPES = {
+    BoolToggle: {
+      label: 'Bool Toggle',
+      inputs: [],
+      outputs: ['out'],
+      defaults: { state: 0 },
+      renderBody(node){
+        const wrap = el('div','body');
+        const toggle = el('button','btn', node.params.state? 'ON' : 'OFF');
+        toggle.style.justifySelf = 'center';
+        toggle.addEventListener('click', ()=>{
+          node.params.state = node.params.state? 0:1;
+          toggle.textContent = node.params.state? 'ON':'OFF';
+          node.values.out.out = node.params.state;
+          updateNodeReadouts(node.id);
+          drawAllWires();
+        });
+        wrap.appendChild(toggle);
+        return wrap;
+      },
+      eval(node){ node.values.out.out = bool(node.params.state) ? 1:0; },
+      propForm(node, form){
+        form.innerHTML = '';
+        addText(form, 'Toggle is interactive on the node.');
+      }
+    },
+    Constant: {
+      label: 'Constant',
+      inputs: [],
+      outputs: ['out'],
+      defaults: { value: 1 },
+      renderBody(node){
+        const wrap = el('div','body');
+        const inp = el('input'); inp.type='number'; inp.value = node.params.value;
+        inp.addEventListener('input', ()=>{ node.params.value = toNum(inp.value); node.values.out.out = node.params.value; updateNodeReadouts(node.id); drawAllWires(); });
+        wrap.appendChild(inp);
+        return wrap;
+      },
+      eval(node){ node.values.out.out = toNum(node.params.value); },
+      propForm(node, form){
+        form.innerHTML = '';
+        addNumber(form,'Value', node.params.value, (v)=> node.params.value=toNum(v));
+      }
+    },
+    
+    ConstString: {
+      label: 'Const String',
+      inputs: [],
+      outputs: ['out'],
+      defaults: { value: '' },
+      renderBody(node){
+        const wrap = el('div','body');
+        const inp = el('input'); inp.type='text'; inp.value = node.params.value;
+        inp.addEventListener('input', ()=>{ node.params.value = inp.value; node.values.out.out = node.params.value; updateNodeReadouts(node.id); drawAllWires(); });
+        wrap.appendChild(labeled('Text', inp));
+        return wrap;
+      },
+      eval(node){ node.values.out.out = String(node.params.value ?? ''); },
+      propForm(node, form){
+        form.innerHTML = '';
+        addInput(form,'Text', node.params.value, (v)=> node.params.value=v);
+      }
+    },
+Threshold: {
+      label: 'Threshold',
+      inputs: ['in'],
+      outputs: ['out'],
+      defaults: { threshold: 0.5 },
+      renderBody(node){
+        const wrap = el('div','body');
+        const inp = el('input'); inp.type='number'; inp.step='any'; inp.value = node.params.threshold;
+        inp.addEventListener('input', ()=> node.params.threshold = toNum(inp.value));
+        wrap.appendChild(labeled('Thresh', inp));
+        return wrap;
+      },
+      eval(node){
+        const v = toNum(node.values.in.in);
+        node.values.out.out = v >= toNum(node.params.threshold) ? 1 : 0;
+      },
+      propForm(node, form){
+        form.innerHTML = '';
+        addNumber(form,'Threshold', node.params.threshold, (v)=> node.params.threshold=toNum(v));
+      }
+    },
+    Switch: {
+      label: 'Switch',
+      inputs: ['sel','A','B'],
+      outputs: ['out'],
+      defaults: {},
+      renderBody(){ return el('div','body', '<div class="subtle">Outputs A if sel≥0.5 else B</div>'); },
+      eval(node){
+        const s = toNum(node.values.in.sel);
+        node.values.out.out = (s>=0.5) ? toNum(node.values.in.A) : toNum(node.values.in.B);
+      },
+      propForm(node, form){ form.innerHTML = '<div class="subtle">No extra properties.</div>'; }
+    },
+    
+    Script: {
+      label: 'Script',
+      inputs: ['A','B','C','D'],
+      outputs: ['out'],
+      defaults: { code: '/* Write JS using A,B,C,D, Math, and state. End with: return ...; */\nstate.ticks = (state.ticks||0)+1;\nreturn (A||0)+(B||0)+state.ticks;' },
+      renderBody(node){
+        const wrap = el('div','body');
+        const ta = el('textarea'); ta.rows = 6; ta.value = node.params.code;
+        wrap.appendChild(labeled('Script (JS)', ta));
+        wrap.appendChild(el('div','subtle', 'Provide a `return value;`. Vars: A,B,C,D, Math, state.'));
+        ta.addEventListener('input', ()=> node.params.code = ta.value);
+        return wrap;
+      },
+      eval(node){
+        const A = node.values.in.A, B = node.values.in.B, C = node.values.in.C, D = node.values.in.D;
+        node.params.__state = node.params.__state || {};
+        let out = NaN;
+        try{
+          const fn = new Function('A','B','C','D','Math','state', node.params.code);
+          out = fn(A,B,C,D, Math, node.params.__state);
+        }catch(e){ out = NaN; }
+        node.values.out.out = out;
+      },
+      propForm(node, form){
+        form.innerHTML = '';
+        addTextarea(form,'Script (JS)', node.params.code, v=> node.params.code=v);
+        addText(form,'You can use A,B,C,D, Math, and a persistent `state` object. Finish with `return ...;`');
+      }
+    },
+Output: {
+      label: 'Output',
+      inputs: ['in'],
+      outputs: [],
+      defaults: {},
+      renderBody(node){
+        const wrap = el('div','body');
+        const badge = el('div','badge','…'); badge.dataset.for='out';
+        wrap.appendChild(badge);
+        return wrap;
+      },
+      eval(node){ node.values.out = {}; },
+      propForm(node, form){ form.innerHTML = '<div class="subtle">Connect to display.</div>'; }
+    },
+    Probe: {
+      label: 'Probe',
+      inputs: ['in'],
+      outputs: ['out'],
+      defaults: {},
+      renderBody(node){
+        const wrap = el('div','body');
+        const badge = el('div','badge','…'); badge.dataset.for='probe';
+        wrap.appendChild(badge);
+        return wrap;
+      },
+      eval(node){ const v = toNum(node.values.in.in); node.values.out.out = v; },
+      propForm(node, form){ form.innerHTML = '<div class="subtle">Mirrors value to output.</div>'; }
+    },
+    // --- Logic gates (coerce to bool, output 0/1) ---
+    AND: gate(['A','B'], (A,B)=> (bool(A)&&bool(B))?1:0),
+    OR:  gate(['A','B'], (A,B)=> (bool(A)||bool(B))?1:0),
+    NOT: gate(['A'],     (A)=> (!bool(A))?1:0),
+    NAND:gate(['A','B'], (A,B)=> (! (bool(A)&&bool(B)))?1:0),
+    NOR: gate(['A','B'], (A,B)=> (! (bool(A)||bool(B)))?1:0),
+    XOR: gate(['A','B'], (A,B)=> (bool(A)!==bool(B))?1:0),
+    XNOR:gate(['A','B'], (A,B)=> (bool(A)===bool(B))?1:0),
+
+    // --- Math ops (numeric) ---
+    ADD: math2('Add', (A,B)=> toNum(A)+toNum(B)),
+    SUB: math2('Subtract', (A,B)=> toNum(A)-toNum(B)),
+    MUL: math2('Multiply', (A,B)=> toNum(A)*toNum(B)),
+    DIV: math2('Divide', (A,B)=> { const d = toNum(B); return d===0? NaN : toNum(A)/d; }),
+
+    MathExpr: {
+      label: 'Math Expr',
+      inputs: ['A','B','C','D'],
+      outputs: ['out'],
+      defaults: { expr: 'A + B' },
+      renderBody(node){
+        const wrap = el('div','body');
+        const ta = el('textarea'); ta.rows = 2; ta.value = node.params.expr;
+        wrap.appendChild(labeled('Expression', ta));
+        wrap.appendChild(el('div','subtle', 'Vars: A,B,C,D. Use JS math: Math.sin, Math.max, etc.'));
+        ta.addEventListener('input', ()=> node.params.expr = ta.value);
+        return wrap;
+      },
+      eval(node){
+        const A = toNum(node.values.in.A), B = toNum(node.values.in.B), C = toNum(node.values.in.C), D = toNum(node.values.in.D);
+        let out = NaN;
+        try{
+          // Basic sandbox: bind only ctx via Function arg names
+          const fn = new Function('A','B','C','D','Math', `return (${node.params.expr});`);
+          out = fn(A,B,C,D, Math);
+        }catch(e){ out = NaN; }
+        node.values.out.out = Number.isFinite(out)? out : NaN;
+      },
+      propForm(node, form){
+        form.innerHTML = '';
+        addTextarea(form,'Expression', node.params.expr, v=> node.params.expr=v);
+        addText(form,'Available: A,B,C,D, Math.*');
+      }
+    }
+  };
+
+  function gate(inpNames, fn){
+    return {
+      label: inpNames.length===1? 'NOT' : 'Gate',
+      inputs: inpNames,
+      outputs: ['out'],
+      defaults: {},
+      renderBody(){ return el('div','body','<div class="subtle">Boolean gate (0/1)</div>'); },
+      eval(node){
+        const args = inpNames.map(n=> node.values.in[n]);
+        node.values.out.out = fn(...args);
+      },
+      propForm(node, form){ form.innerHTML = '<div class="subtle">No extra properties.</div>'; }
+    }
+  }
+  function math2(label, fn){
+    return {
+      label,
+      inputs: ['A','B'],
+      outputs: ['out'],
+      defaults: {},
+      renderBody(){ return el('div','body','<div class="subtle">Numeric operation</div>'); },
+      eval(node){ node.values.out.out = fn(node.values.in.A, node.values.in.B); },
+      propForm(node, form){ form.innerHTML = '<div class="subtle">No extra properties.</div>'; }
+    }
+  }
+
+  // ---------- Node creation & DOM ----------
+  const palette = document.getElementById('palette');
+  palette.addEventListener('click', (e)=>{
+    const btn = e.target.closest('button.tool');
+    if(!btn) return;
+    spawnNode(btn.dataset.type, 120 + Math.random()*400, 120 + Math.random()*300);
+  });
+
+  function spawnNode(type, x, y){
+    const def = NODE_TYPES[type];
+    if(!def){ alert('Unknown node type: '+type); return; }
+    const node = {
+      id: uid(), type, name: def.label, x, y,
+      params: Object.assign({icon:''}, JSON.parse(JSON.stringify(def.defaults||{}))),
+      inputs: (def.inputs||[]).map(n=> ({name:n})),
+      outputs: (def.outputs||[]).map(n=> ({name:n})),
+      values: { in: {}, out: {} }
+    };
+    model.nodes.push(node);
+    mountNode(node);
+    selectNode(node.id);
+    drawAllWires();
+    return node;
+  }
+
+  function mountNode(node){
+    const def = NODE_TYPES[node.type];
+    const card = el('div','node'); card.dataset.id = node.id; card.style.left = node.x+'px'; card.style.top = node.y+'px';
+    const hdr = el('div','hdr');
+    const iconEl = el('span', null, node.params.icon || ''); iconEl.style.fontSize='16px'; iconEl.style.minWidth='1.2em';
+    const title = el('input','title'); title.value = node.name; title.classList.add('title');
+    const iconBtn = el('button','btn','🖼'); iconBtn.title = 'Change icon'; iconBtn.style.padding='2px 6px'; iconBtn.addEventListener('click', (ev)=>{
+      ev.stopPropagation();
+      const i = Math.max(0, ICONS.indexOf(node.params.icon));
+      const next = ICONS[(i+1) % ICONS.length];
+      node.params.icon = next; iconEl.textContent = next || '';
+    });
+    title.addEventListener('input', ()=> node.name = title.value);
+    const del = el('button','del','×'); del.title='Delete node';
+    del.addEventListener('click', ()=> deleteNode(node.id));
+    hdr.append(iconEl, title, iconBtn, del);
+
+    const body = def.renderBody ? def.renderBody(node) : el('div','body');
+
+    // IO rows
+    const row = el('div','row');
+    const inCol = el('div','ioCol');
+    node.inputs.forEach(inp=> inCol.appendChild(makePort(node.id, 'in', inp.name)));
+    const center = el('div'); center.appendChild(el('div','subtle', node.type));
+    const outCol = el('div','ioCol');
+    node.outputs.forEach(out=> outCol.appendChild(makePort(node.id, 'out', out.name)));
+    row.append(inCol, center, outCol);
+
+    card.append(hdr, body, row);
+    canvas.appendChild(card);
+    // focus name for quick rename
+    setTimeout(()=> title.focus(), 0);
+
+    enableDrag(card);
+    updateNodeReadouts(node.id);
+    card.addEventListener('mousedown', ()=> selectNode(node.id));
+  }
+
+  function makePort(nodeId, dir, name){
+    const p = el('div', 'port '+dir);
+    const dot = el('div','dot'); dot.dataset.nodeId = nodeId; dot.dataset.port = name; dot.dataset.dir = dir;
+    const nm = el('div','name', name);
+    const val = el('div','val','…'); val.dataset.role = dir === 'in' ? 'inval' : 'outval'; val.dataset.port = name;
+    if(dir==='in'){ p.append(dot, nm, val); } else { p.append(val, nm, dot); }
+    // wire interactions
+    dot.addEventListener('mousedown', startWireDrag);
+    dot.addEventListener('mouseup', finishWireDrag);
+    // quick disconnects: double-click input to remove its inbound link; double-click output to remove its outbound links
+    dot.title = (dir==='in') ? 'Double‑click to disconnect this input' : 'Double‑click to disconnect all outgoing links from this output';
+    dot.addEventListener('dblclick', ()=>{
+      unlinkPort(nodeId, dir, name);
+    });
+    return p;
+  }
+
+  function nodeEl(id){ return canvas.querySelector(`.node[data-id="${id}"]`); }
+
+  function enableDrag(card){
+    const hdr = card.querySelector('.hdr');
+    let sx=0, sy=0, ox=0, oy=0, down=false;
+    hdr.addEventListener('mousedown', (e)=>{
+      if(e.button!==0) return;
+      down=true; sx=e.clientX; sy=e.clientY; const r = card.getBoundingClientRect();
+      const c = canvas.getBoundingClientRect();
+      ox = r.left - c.left + canvas.scrollLeft; oy = r.top - c.top + canvas.scrollTop; e.preventDefault();
+      selectNode(card.dataset.id);
+    });
+    window.addEventListener('mousemove', (e)=>{
+      if(!down) return; const dx=e.clientX-sx, dy=e.clientY-sy; const nx = clamp(ox+dx, 0, 5000), ny=clamp(oy+dy, 0, 5000); card.style.left = nx+'px'; card.style.top = ny+'px';
+      const n = model.nodes.find(n=> n.id===card.dataset.id); n.x = nx; n.y = ny; drawAllWires();
+    });
+    window.addEventListener('mouseup', ()=> down=false);
+  }
+
+  // ---------- Wiring ----------
+  let dragWire = null; // {from:{nodeId,port}, path}
+
+  function startWireDrag(e){
+    const dot = e.currentTarget; const dir = dot.dataset.dir; const nodeId = dot.dataset.nodeId; const port = dot.dataset.port;
+    if(dir !== 'out'){ // only start from outputs
+      return;
+    }
+    const fromNodeEl = nodeEl(nodeId);
+    const a = portPoint(fromNodeEl, `.dot[data-port="${port}"][data-dir="out"]`);
+    const path = document.createElementNS('http://www.w3.org/2000/svg','path');
+    path.setAttribute('class','wire active');
+    svg.appendChild(path);
+    dragWire = {from:{nodeId, port}, path};
+    path.setAttribute('d', bezierPath(a, a));
+    document.querySelectorAll('.port').forEach(p=> p.classList.remove('connecting'));
+    document.addEventListener('mousemove', onWireDragMove);
+    document.addEventListener('mouseup', cancelWireDrag);
+    dot.parentElement.classList.add('connecting');
+  }
+
+  function onWireDragMove(e){
+    if(!dragWire) return;
+    const {from} = dragWire;
+    const fromEl = nodeEl(from.nodeId);
+    const a = portPoint(fromEl, `.dot[data-port="${from.port}"][data-dir="out"]`);
+    const b = {x: e.clientX + canvas.scrollLeft - canvas.getBoundingClientRect().left, y: e.clientY + canvas.scrollTop - canvas.getBoundingClientRect().top};
+    dragWire.path.setAttribute('d', bezierPath(a,b));
+  }
+
+  function finishWireDrag(e){
+    if(!dragWire) return;
+    const dot = e.currentTarget; const dir = dot.dataset.dir; if(dir !== 'in'){ return; }
+    const to = {nodeId: dot.dataset.nodeId, port: dot.dataset.port};
+    // prevent multi-input fan-in >1
+    if(model.links.some(l=> l.to.nodeId===to.nodeId && l.to.port===to.port)){
+      alert('This input already has a connection. Remove it first.'); cancelWireDrag(); return;
+    }
+    const link = {id: uid(), from: dragWire.from, to};
+    model.links.push(link);
+    svg.removeChild(dragWire.path); dragWire=null;
+    drawAllWires();
+  }
+
+  function cancelWireDrag(){
+    if(dragWire){ try{ svg.removeChild(dragWire.path); }catch{} dragWire=null; drawAllWires(); }
+    document.removeEventListener('mousemove', onWireDragMove);
+    document.removeEventListener('mouseup', cancelWireDrag);
+    document.querySelectorAll('.port').forEach(p=> p.classList.remove('connecting'));
+  }
+
+  function removeLink(id){ model.links = model.links.filter(l=> l.id!==id); drawAllWires(); }
+
+  function unlinkPort(nodeId, dir, port){
+    if(dir==='in'){
+      // remove the single inbound link to this input
+      const link = model.links.find(l=> l.to.nodeId===nodeId && l.to.port===port);
+      if(link){ removeLink(link.id); }
+    } else {
+      // remove all outbound links from this output
+      const toRemove = model.links.filter(l=> l.from.nodeId===nodeId && l.from.port===port).map(l=> l.id);
+      toRemove.forEach(removeLink);
+    }
+    setStatus('Disconnected.');
+  }
+
+  function drawAllWires(){
+    // clear
+    svg.innerHTML = '';
+    for(const link of model.links){
+      const fromEl = nodeEl(link.from.nodeId);
+      const toEl = nodeEl(link.to.nodeId);
+      if(!fromEl || !toEl) continue;
+      const a = portPoint(fromEl, `.dot[data-port="${link.from.port}"][data-dir="out"]`);
+      const b = portPoint(toEl, `.dot[data-port="${link.to.port}"][data-dir="in"]`);
+      const path = document.createElementNS('http://www.w3.org/2000/svg','path');
+      path.setAttribute('class','wire');
+      path.setAttribute('d', bezierPath(a,b));
+      path.dataset.id = link.id;
+      svg.appendChild(path);
+      // allow unlink on alt-click
+	  // can't get this to work lol left in instructions hoping someone will fix one day 
+      path.addEventListener('click', (e)=>{ if(e.altKey){ removeLink(link.id); } });
+    }
+    updateAllReadouts();
+  }
+
+  // ---------- Selection & Properties ----------
+  const propform = document.getElementById('propform');
+  const noneSel = document.getElementById('noneSel');
+  let selectedId = null;
+
+  function selectNode(id){
+    selectedId = id;
+    document.querySelectorAll('.node').forEach(n=> n.style.outline='none');
+    const eln = nodeEl(id); if(eln) eln.style.outline = '2px solid #0ea5e9';
+    const node = model.nodes.find(n=> n.id===id);
+    if(!node){ propform.style.display='none'; noneSel.style.display='block'; return; }
+    noneSel.style.display='none'; propform.style.display='block';
+    // Build prop form
+    propform.innerHTML = '';
+    addText(propform, `Type: ${node.type}`);
+    addInput(propform, 'Name', node.name, (v)=>{ node.name=v; const t = nodeEl(id).querySelector('input.title'); t.value = v; });
+    const def = NODE_TYPES[node.type];
+    if(def.propForm) def.propForm(node, propform);
+    // Generic icon picker
+    const iconLabel = document.createElement('label'); iconLabel.textContent='Icon';
+    const iconSelect = document.createElement('select');
+    ICONS.forEach(sym=>{ const opt=document.createElement('option'); opt.value=sym; opt.textContent = sym||'(none)'; iconSelect.appendChild(opt); });
+    iconSelect.value = node.params.icon || '';
+    iconSelect.addEventListener('change', ()=>{ node.params.icon = iconSelect.value; const cardIcon = nodeEl(id).querySelector('.hdr span'); if(cardIcon) cardIcon.textContent = node.params.icon||''; });
+    propform.appendChild(iconLabel); propform.appendChild(iconSelect);
+    const customIcon = document.createElement('input'); customIcon.type='text'; customIcon.placeholder='Or type custom symbol/emoji'; customIcon.value = node.params.icon || '';
+    customIcon.addEventListener('input', ()=>{ node.params.icon = customIcon.value; iconSelect.value=''; const cardIcon = nodeEl(id).querySelector('.hdr span'); if(cardIcon) cardIcon.textContent = node.params.icon||''; });
+    propform.appendChild(customIcon);
+  }
+
+  function deleteNode(id){
+    // remove links involving node
+    model.links = model.links.filter(l=> l.from.nodeId!==id && l.to.nodeId!==id);
+    // remove node
+    model.nodes = model.nodes.filter(n=> n.id!==id);
+    const eln = nodeEl(id); if(eln) eln.remove();
+    drawAllWires();
+    if(selectedId===id){ selectedId=null; propform.style.display='none'; noneSel.style.display='block'; }
+  }
+
+  // ---------- Property form helpers ----------
+  function labeled(lbl, input){ const w = el('div'); const l = el('label',null,lbl); w.append(l, input); return w; }
+  function addText(parent, text){ const p = el('div','subtle', text); parent.appendChild(p); }
+  function addInput(parent, label, value, on){
+    const input = el('input'); input.type='text'; input.value=value; input.addEventListener('input', ()=> on(input.value)); parent.appendChild(labeled(label, input));
+  }
+  function addNumber(parent, label, value, on){ const i = el('input'); i.type='number'; i.step='any'; i.value=value; i.addEventListener('input', ()=> on(i.value)); parent.appendChild(labeled(label,i)); }
+  function addTextarea(parent, label, value, on){ const t=el('textarea'); t.rows=3; t.value=value; t.addEventListener('input', ()=> on(t.value)); parent.appendChild(labeled(label,t)); }
+
+  // ---------- Evaluation ----------
+  function buildGraph(){
+    const inEdges = new Map();
+    const outEdges = new Map();
+    for(const n of model.nodes){ inEdges.set(n.id, []); outEdges.set(n.id, []); }
+    for(const l of model.links){ outEdges.get(l.from.nodeId).push(l.to.nodeId); inEdges.get(l.to.nodeId).push(l.from.nodeId); }
+    return {inEdges, outEdges};
+  }
+
+  function topoSort(){
+    const {inEdges, outEdges} = buildGraph();
+    const indeg = new Map();
+    for(const [id, arr] of inEdges.entries()) indeg.set(id, arr.length);
+    const q = [];
+    for(const id of indeg.keys()) if(indeg.get(id)===0) q.push(id);
+    const order = [];
+    while(q.length){
+      const id = q.shift(); order.push(id);
+      for(const v of outEdges.get(id)){
+        indeg.set(v, indeg.get(v)-1);
+        if(indeg.get(v)===0) q.push(v);
+      }
+    }
+    if(order.length !== model.nodes.length){
+      return {order, hasCycle: true};
+    }
+    return {order, hasCycle: false};
+  }
+
+  function run(){
+    runlog.innerHTML = '';
+    // clear inputs storage
+    for(const n of model.nodes){ n.values.in = {}; n.values.out = {}; }
+    // compute by topo order
+    const {order, hasCycle} = topoSort();
+    if(hasCycle){
+      setStatus('Cycle detected. Break cycles to run.', true);
+      log('⚠ Cycle detected: evaluation requires DAG.');
+	// gen z emoji
+      return;
+    }
+
+    // helper to read a port value from a producing node
+    function readPort(nodeId, port){
+      const n = model.nodes.find(x=> x.id===nodeId);
+      return n?.values?.out?.[port];
+    }
+
+    // fill input port values from their links prior to eval of node
+    for(const id of order){
+      const node = model.nodes.find(n=> n.id===id);
+      // set inputs from links to this node
+      const inbound = model.links.filter(l=> l.to.nodeId===id);
+      for(const l of inbound){ node.values.in[l.to.port] = readPort(l.from.nodeId, l.from.port); }
+      // evaluate
+      const def = NODE_TYPES[node.type];
+      if(def.eval){ def.eval(node); }
+      // update UI badges
+      updateNodeReadouts(node.id);
+      log(`• ${node.name} (${node.type}) — in:${fmt(node.values.in)} → out:${fmt(node.values.out)}`);
+    }
+
+    setStatus('Run complete. Values updated.');
+    drawAllWires();
+  }
+
+  function fmt(obj){
+    const pairs = Object.entries(obj||{}).map(([k,v])=> `${k}:${String(v)}`);
+    return '{'+pairs.join(', ')+'}';
+  }
+
+  function log(msg){ const d = el('div',null,msg); runlog.appendChild(d); }
+  function setStatus(msg, warn){ statusEl.textContent = msg; statusEl.className = warn? 'subtle warn':'subtle'; }
+
+  function updateNodeReadouts(nodeId){
+    const node = model.nodes.find(n=> n.id===nodeId); if(!node) return;
+    const card = nodeEl(nodeId); if(!card) return;
+    node.inputs.forEach(inp=>{
+      const badge = card.querySelector(`.val[data-role="inval"][data-port="${inp.name}"]`);
+      badge.textContent = valToText(node.values.in[inp.name]);
+    });
+    node.outputs.forEach(out=>{
+      const badge = card.querySelector(`.val[data-role="outval"][data-port="${out.name}"]`);
+      badge.textContent = valToText(node.values.out[out.name]);
+    });
+    // Special badges
+    const body = card.querySelector('.body');
+    if(body){
+      const outBadge = body.querySelector('[data-for="out"]'); if(outBadge){ outBadge.textContent = valToText(node.values.in.in); }
+      const probe = body.querySelector('[data-for="probe"]'); if(probe){ probe.textContent = valToText(node.values.in.in); }
+    }
+  }
+  function updateAllReadouts(){ model.nodes.forEach(n=> updateNodeReadouts(n.id)); }
+  function valToText(v){ return (v===undefined) ? '…' : (Number.isNaN(v)? 'NaN' : String(v)); }
+
+  // ---------- Export / Import / Reset ----------
+  document.getElementById('runBtn').addEventListener('click', run);
+  document.getElementById('resetBtn').addEventListener('click', ()=>{
+    for(const n of model.nodes){ n.values.in={}; n.values.out={}; }
+    updateAllReadouts(); drawAllWires(); setStatus('Values cleared.'); runlog.innerHTML='';
+  });
+  document.getElementById('exportBtn').addEventListener('click', ()=>{
+    const payload = JSON.stringify(model, null, 2);
+    const blob = new Blob([payload], {type:'application/json'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'node-logic-project.json'; a.click(); URL.revokeObjectURL(a.href);
+  });
+  document.getElementById('importBtn').addEventListener('click', ()=> document.getElementById('importFile').click());
+  document.getElementById('importFile').addEventListener('change', async (e)=>{
+    const file = e.target.files[0]; if(!file) return;
+    const text = await file.text();
+    try{
+      const obj = JSON.parse(text);
+      // wipe current
+      svg.innerHTML=''; canvas.querySelectorAll('.node').forEach(n=> n.remove());
+      model.nodes = []; model.links=[]; model.nextId = obj.nextId || 1;
+      // restore nodes
+      for(const n of obj.nodes){ model.nodes.push(JSON.parse(JSON.stringify(n))); }
+      for(const l of obj.links){ model.links.push(JSON.parse(JSON.stringify(l))); }
+      // mount
+      for(const n of model.nodes){ mountNode(n); }
+      drawAllWires(); setStatus('Project imported.');
+    }catch(err){ alert('Import failed: '+err.message); }
+  });
+
+  // ---------- Demo starter layout ----------
+  function demo(){
+    const a = spawnNode('BoolToggle', 120, 160); a.name='A'; a.params.state=1; a.values.out.out=1; updateNodeReadouts(a.id);
+    const b = spawnNode('BoolToggle', 120, 300); b.name='B'; b.params.state=0; b.values.out.out=0; updateNodeReadouts(b.id);
+    const and = spawnNode('AND', 420, 220); and.name='AND1';
+    const out = spawnNode('Output', 740, 220); out.name='LED';
+    // links
+    model.links.push({id: uid(), from:{nodeId:a.id, port:'out'}, to:{nodeId:and.id, port:'A'}});
+    model.links.push({id: uid(), from:{nodeId:b.id, port:'out'}, to:{nodeId:and.id, port:'B'}});
+    model.links.push({id: uid(), from:{nodeId:and.id, port:'out'}, to:{nodeId:out.id, port:'in'}});
+    drawAllWires(); setStatus('Starter graph ready. Click Run.');
+  }
+  demo();
+
+  </script>
+</body>
+</html>
