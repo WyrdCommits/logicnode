@@ -268,7 +268,7 @@ Threshold: {
       inputs: ['sel','A','B'],
       outputs: ['out'],
       defaults: {},
-      renderBody(){ return el('div','body', '<div class="subtle">Outputs A if sel≥0.5 else B</div>'); },
+      renderBody(){ return el('div','body', '<div class="subtle">Outputs A if > Select (default 0.5) else B</div>'); },
       eval(node){
         const s = toNum(node.values.in.sel);
         node.values.out.out = (s>=0.5) ? toNum(node.values.in.A) : toNum(node.values.in.B);
